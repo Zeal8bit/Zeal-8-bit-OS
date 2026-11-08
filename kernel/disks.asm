@@ -649,6 +649,7 @@ _zos_disk_write_epilogue:
         cp (hl)
         jr c, _zos_disk_write_set_size_4
         ; If the result is not 0, it means the size is bigger, we can return
+        ld a, 0 ; Success
         ret nz
         ; Do the same for the 3rd byte
         dec hl
@@ -656,6 +657,7 @@ _zos_disk_write_epilogue:
         ld a, (de)
         cp (hl)
         jr c, _zos_disk_write_set_size_3
+        ld a, 0 ; Success
         ret nz
         ; 2nd byte
         dec hl
@@ -663,6 +665,7 @@ _zos_disk_write_epilogue:
         ld a, (de)
         cp (hl)
         jr c, _zos_disk_write_set_size_2
+        ld a, 0 ; Success
         ret nz
         ; Last byte
         dec hl
