@@ -56,7 +56,8 @@ function(zos_generate_version file)
     set(CONTENT "Zeal 8-bit OS")
 
     execute_process(
-        COMMAND git describe --tags
+        COMMAND git describe --tags --exclude latest
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
         OUTPUT_VARIABLE GIT_DESC
         OUTPUT_STRIP_TRAILING_WHITESPACE
         RESULT_VARIABLE GIT_RESULT

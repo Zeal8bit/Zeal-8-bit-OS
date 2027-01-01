@@ -43,6 +43,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           path: ${{ env.ZDE_DIR }}/home/Zeal-8-bit-OS
+          fetch-depth: 0
 
       - name: Build OS for ${{ inputs.target }}
         run: |
