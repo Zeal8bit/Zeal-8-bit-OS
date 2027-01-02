@@ -64,25 +64,14 @@ jobs:
           name: zos_ci_img
           path: artifacts/os
 
-      - name: Download native emulator
+      - name: Download headless emulator
         run: |
           curl -fsSL -o zeal-native.tar.gz \
             https://github.com/Zeal8bit/Zeal-NativeEmulator/releases/download/latest/zeal-native-linux-x64.tar.gz
-          tar -xzf zeal-native.tar.gz
+          tar -xzf zeal-native.tar.gz zeal-headless
           rm -f zeal-native.tar.gz
-          chmod +x zeal-native
-
-      # The emulator release is dynamically linked against libraylib.so.550,
-      # which is not present on the runner. Fetch raylib's official Linux
-      # binaries (same 5.5 version) and install the shared library.
-      - name: Install raylib (emulator runtime dependency)
-        run: |
-          curl -fsSL -o raylib.tar.gz \
-            https://github.com/raysan5/raylib/releases/download/5.5/raylib-5.5_linux_amd64.tar.gz
-          tar -xzf raylib.tar.gz
-          sudo cp raylib-5.5_linux_amd64/lib/libraylib.so* /usr/local/lib/
-          sudo ldconfig
-          rm -rf raylib.tar.gz raylib-5.5_linux_amd64
+          chmod +x zeal-headless
+          ./zeal-headless --version
 
       # Examples are built inside the ZDE container (the toolchains and cmake
       # are there). The repository is mounted at /src and ZOS_PATH is pointed
@@ -97,7 +86,7 @@ jobs:
       # step are visible here (the /src mount is the checkout).
       - name: Run example tests
         env:
-          ZOS_EMULATOR: ${{ github.workspace }}/zeal-native
+          ZOS_EMULATOR: ${{ github.workspace }}/zeal-headless
           ZOS_IMG: ${{ github.workspace }}/artifacts/os/os_with_romdisk.img
         run: |
           mkdir -p junit logs
