@@ -150,6 +150,9 @@ zos_err_t read(zos_dev_t dev, void* buf, uint16_t* size) CALL_CONV;
  * @param size Pointer to the size of the given buffer `buf`. Upon return, the
  *             value pointed will be replaced by the number of bytes written.
  *
+ * @note When writing to a file, if an error is returned, the file position is not
+ *       advanced, but part of the buffer may already have been written to the disk.
+ *
  * @returns ERR_SUCCESS on success, error code else.
  */
 zos_err_t write(zos_dev_t dev, const void* buf, uint16_t* size) CALL_CONV;

@@ -49,10 +49,8 @@ _read:
     syscall 0
     ; In any case, we have to clean the stack
     pop hl
-    ; If error returned is not ERR_SUCCESS, do not alter the given size*
-    or a
-    ret nz
-    ; No error so far, we can fill the pointer. Note, HL points to the MSB!
+    ; Always fill the pointer, even on error, A must not be altered.
+    ; Note, HL points to the MSB!
     ld (hl), b
     dec hl
     ld (hl), c
@@ -79,8 +77,6 @@ _write:
     ld h, a
     syscall 1
     pop hl
-    or a
-    ret nz
     ld (hl), b
     dec hl
     ld (hl), c
