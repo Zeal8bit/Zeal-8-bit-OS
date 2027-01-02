@@ -30,10 +30,11 @@ typedef enum {
  */
 typedef enum {
     /**
-     * In raw mode, all the characters that are pressed or released are sent to the user
-     * program when a read occurs.
-     * This means that no treatment is performed by the driver whatsoever. For example,
-     * if (Left) Shift and A are pressed, the bytes sent to the user program will be:
+     * A one-byte RAW read returns presses only and discards releases.
+     * With a larger buffer, each press takes one byte and each release takes
+     * two bytes (KB_RELEASED followed by the key). If only one byte remains,
+     * the driver saves the entire release for the next RAW read.
+     * For example, pressing Left Shift then A produces these bytes:
      *    0x93          0x61
      * Left shift   Ascii lower A
      * The non-special characters must be sent in lowercase mode.
@@ -74,16 +75,13 @@ typedef enum {
 
 
 /**
- * With blocking reads, the `read` syscall will not return until at least one character is received in raw mode,
- * or until a new line character is received in cooked and half-cooked modes.
+ * A blocking RAW read waits for a reportable event (a press for one-byte reads).
+ * Cooked and half-cooked reads wait for a newline.
  */
 #define KB_READ_BLOCK (0 << 2)
 
 /**
- * with non-blocking reads, the syscall `read` can return 0 if there is no pending keys.
- * Please note that the driver will NOT return KB_RELEASED without a key following it.
- * In other words, if the buffer[i] has been filled with a KB_RELEASED, buffer[i+1] must be valid
- * and contain the key that was released.
+ * A non-blocking read can return zero bytes if no event can be reported.
  */
 #define KB_READ_NON_BLOCK  (1 << 2)
 

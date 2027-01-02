@@ -10,16 +10,14 @@
 #include "zos_vfs.h"
 #include "zos_keyboard.h"
 
-/* Raw keyboard example: switch the keyboard to raw mode, echo every pressed key
- * and quit when Enter is pressed. In raw mode both key presses and releases are
- * sent to the program, values >= 0x80 mark special keys or release events and
- * are ignored here. See zos_keyboard.h for the key codes and modes. */
+/* Echo key presses until Enter. One-byte RAW reads skip releases.
+ * See zos_keyboard.h for the key codes and modes. */
 int main(void) {
     char key;
     uint16_t size;
     zos_err_t err;
 
-    /* Put the keyboard in raw mode so every key event is sent to us */
+    /* Put the keyboard in raw mode */
     err = ioctl(DEV_STDIN, KB_CMD_SET_MODE, (void*)KB_MODE_RAW);
     if (err != ERR_SUCCESS) {
         printf("Failed to set keyboard raw mode: %d\n", err);
@@ -36,7 +34,7 @@ int main(void) {
             break;
         }
 
-        /* Ignore special keys and key release events */
+        /* Ignore special keys */
         if ((uint8_t)key >= 0x80) {
             continue;
         }

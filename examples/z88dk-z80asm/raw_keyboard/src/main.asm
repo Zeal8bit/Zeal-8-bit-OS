@@ -11,9 +11,7 @@
     ORG 0x4000
 
 _start:
-    ; Put the keyboard in RAW mode: every key press and key release is sent to us
-    ; when reading. Values >= 0x80 are special keys or release events, let's
-    ; ignore them in this example.
+    ; One-byte RAW reads return key presses only.
     ld h, DEV_STDIN
     ld c, KB_CMD_SET_MODE
     ld de, KB_MODE_RAW
@@ -35,7 +33,7 @@ _loop:
     or a
     jr nz, _end
 
-    ; Ignore special keys and key release events
+    ; Ignore special keys
     ld a, (_key)
     cp 0x80
     jr nc, _loop
