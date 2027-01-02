@@ -297,6 +297,9 @@ zos_zealfs_load_and_check_next_name:
     call zos_zealfs_prepare_driver_read
     call zos_zealfs_prepare_header
     pop hl
+    ; In case of error, A is set and Z flag is reset
+    or a
+    ret nz
     ; Fall-through
 
     ; Browse the absolute path given in HL and check whether they exist in the filesystem.
@@ -477,9 +480,8 @@ _zos_zealfs_no_set:
     ; Parameter:
     ;   DE - Current page to get the next page of
     call zos_zealfs_get_fat_entry
+    jr c, _zos_zealfs_poptwice_ret
     ; DE contains the next page, 0 if no more entries (no next page)
-    ld a, d
-    or e
     jr z, _zos_zealfs_check_name_no_more_entries
     ld (RAM_CUR_PAGE), de
     ; DE contains the next page to browse
@@ -545,6 +547,8 @@ _zos_zealfs_check_name_error:
 _zos_zealfs_poptwice_ret:
     pop bc
     pop hl
+    ; B must not be 0 on error, else the caller would think that the entry simply doesn't exist
+    ld b, a
     ret
 
 
@@ -918,7 +922,7 @@ zos_zealfs_rm:
     ret nz
     ld de, (RAM_BUFFER + zealfs_entry_start)
     ld (RAM_BUFFER + zealfs_entry_rsvd), de
-    ; The following routine already returns A = 0
+    ; The following routine already returns the status in A
     jp zos_zealfs_remove_page_list
 _zos_zealfs_rm_isdir:
     ; The entry is a directory, check that it is empty, we have to iterate over
@@ -970,9 +974,8 @@ _zos_zealfs_rm_page_empty:
     ; Start page still in the buffer (don't forget to update it!)
     ld de, (RAM_CUR_PAGE)
     call zos_zealfs_get_fat_entry
+    ret c
     ; If the next page is 0, no need to continue the loop, the directory is empty
-    ld a, d
-    or e
     jr z, _zos_zealfs_rm_is_empty
     ; There is a next page in the directory iterate over it
     ld (RAM_CUR_PAGE), de
@@ -1111,9 +1114,14 @@ _zos_zealfs_opendir_root:
     ld c, e
     push bc
     call zos_zealfs_prepare_driver_read
+    ; Since we haven't called `zos_zealfs_load_and_check_next_name`, we need to prepare the header
+    ; manually. Do it before allocating the structure, which would need to be freed on error
+    call zos_zealfs_prepare_header
+    pop bc
+    or a
+    ret nz
     ld a, FS_ZEALFS
     call zos_disk_allocate_opndir
-    pop bc
     or a
     ret nz
     ; HL contains the address of the newly allocated opened dir entry
@@ -1129,11 +1137,8 @@ _zos_zealfs_opendir_root:
     inc hl
     ld (hl), a
     inc hl
-    ; Since we haven't called `_zos_zealfs_opendir_root`, we need to prepare the header manually
-    ; We only need to keep HL
-    push hl
-    call zos_zealfs_prepare_header
-    pop de
+    ; Keep HL in DE
+    ex de, hl
     ; Save page index + next entry index
     call _zos_zealfs_rootdir_max_entries
     ex de, hl
@@ -1303,11 +1308,12 @@ zos_zealfs_readdir_next_page:
     pop hl
     ; Get the current page in DE
     pop de
+    or a
+    ret nz
     ; DE contains the current page, HL won't be altered
     call zos_zealfs_get_fat_entry
+    ret c
     ; If the next page is 0, we don't have any more entries, set the size to 0
-    ld a, d
-    or e
     jr z, zos_zealfs_readdir_no_next_page
     ; Store the new current page on the stack AND in the structure
     push de
@@ -1539,6 +1545,9 @@ zos_zealfs_get_entry_addr_256:
     ;   DE - Page to get the next page of
     ;   [RAM_EXE_READ]  - Must be populate already with driver's read routine
     ; Returns:
+    ;   Carry flag - Set on error, reset on success
+    ;   Z flag - Set if there is no next page (DE is 0), always reset on error
+    ;   A - Error code if carry is set
     ;   DE - Next page
     ; Alters:
     ;   A, DE
@@ -1555,15 +1564,24 @@ zos_zealfs_get_fat_entry:
     ld bc, 2
     call RAM_EXE_READ
     ld de, (RAM_BUFFER)
-    pop af
+    ; Get the former flags in C, keep the driver's return value in A
+    pop bc
+    ; If Z flag (bit 6) was set, we have to set D to 0 before returning (pages are only 1 byte)
+    bit 6, c
+    jr z, _zos_zealfs_get_fat_entry_16bit
+    ld d, 0
+_zos_zealfs_get_fat_entry_16bit:
     ; Restore the former parameter
     pop hl
     ld (DRIVER_DE_PARAM), hl
-    ; If Z flag is set, we have to set D to 0 before returning (pages are only 1 byte)
     pop bc
     pop hl
+    or a
+    scf
     ret nz
-    ld d, 0
+    ; Update Z flag and reset carry
+    ld a, d
+    or e
     ret
 
 
@@ -1609,7 +1627,7 @@ zos_zealfs_set_fat_entry_single_byte:
     ; Parameter:
     ;   DE - Starting page
     ; Returns:
-    ;   A - 0
+    ;   A - 0 on success, error code if the list could not be browsed until the end
     ; Alters:
     ;   A, BC, DE, HL
 zos_zealfs_remove_page_list:
@@ -1619,9 +1637,9 @@ zos_zealfs_remove_page_list:
     pop de
     ; Get next entry of the current page
     call zos_zealfs_get_fat_entry
+    ; On error, DE is not valid, stop here to not free another file's pages
+    ret c
     ; Next page in DE, if the "next" page is not free, continue the loop
-    ld a, d
-    or e
     ret z
     ; Remove the entry from the FAT, this is optional, the most important is the bitmap
     ; call zos_zealfs_clear_fat_entry
@@ -1682,9 +1700,8 @@ zos_zealfs_browse_start:
     ; it to the last page of the file, currently in DE
     ex de, hl
     call RAM_EXE_PAGE_0
-    or a
-    ; 0 means error in this case
-    jp z, _zos_zealfs_seek_corrupted
+    ; Carry means error in this case, A contains the error code
+    jp c, _zos_zealfs_browse_seek_error
     ; No error, the new page is in DE, set the offset to 0 as the page is new and empty
     ld bc, 0
     ; Fall-through
@@ -1758,15 +1775,12 @@ _zos_zealfs_browse_loop:
     ld de, (RAM_CUR_CONTEXT)
     ld h, d
     ld l, e
+    ; If the page is 0, we have to call our callback, Z is never set if the FAT could not be read
     call zos_zealfs_get_fat_entry
-    ; If the page is 0, we have to call our callback
-    ld a, d
-    or e
-    ; The callback can alter any register, it returns the new page in DE
+    ; The callback can alter any register, it returns the new page in DE.
+    ; Both routines set the carry and return the error code in A on error
     call z, RAM_EXE_PAGE_0
-    ; Check A (in case we entered the routine above)
-    or a
-    jp z, _zos_zealfs_browse_corrupted
+    jr c, _zos_zealfs_browse_page_error
     ; Success, DE contains the new page
     ld (RAM_CUR_CONTEXT), de
     ; DE contains the new page, calculate the physical address
@@ -1789,16 +1803,20 @@ _zos_zealfs_browse_min:
     ld b, h
     ld c, l
     ret
-_zos_zealfs_browse_corrupted:
-    ld a, ERR_ENTRY_CORRUPTED
+_zos_zealfs_browse_page_error:
+    ; Pop the size of the next chunk to process
+    pop de
 _zos_zealfs_browse_content_loop_end:
     pop de
 _zos_zealfs_browse_seek_error:
     pop de
     pop bc
+    ; The file's size and offset are not updated on error, so no byte was processed
+    ld bc, 0
     ret
 _zos_zealfs_browse_read_error:
-    xor a
+    ld a, ERR_ENTRY_CORRUPTED
+    scf
     ret
 
 
@@ -1808,7 +1826,8 @@ _zos_zealfs_browse_read_error:
     ; Entry:
     ;   HL - Current page number
     ; Exit:
-    ;   A - 1 in case of success, 0 else
+    ;   Carry flag - Set on error, reset on success
+    ;   A - Error code if carry is set
     ;   DE - New page index
     ; Alters:
     ;   Any register
@@ -1828,13 +1847,14 @@ _zos_zealfs_browse_allocate:
     push de
     call zos_zealfs_set_fat_entry
     pop de
-    ; HL can still be altered, use it to restore the DRIVER PARAM
+    or a
+_zos_zealfs_browse_allocate_error:
+    ; HL can still be altered, use it to restore the DRIVER PARAM (flags are not altered)
     pop hl
     ld (DRIVER_DE_PARAM), hl
-    ld a, 1
-    ret
-_zos_zealfs_browse_allocate_error:
-    xor a
+    ; Z is set on success, carry is always reset here
+    ret z
+    scf
     ret
 
 
@@ -1875,6 +1895,8 @@ zos_zealfs_seek:
     call zos_zealfs_prepare_driver_write
     ; Prepare the header as well
     call zos_zealfs_prepare_header
+    or a
+    jr nz, _zos_zealfs_seek_error_pop
     ; Prepare the driver's functions parameters
     ld hl, RAM_BUFFER
     ld (DRIVER_DE_PARAM), hl
@@ -1967,8 +1989,7 @@ _zos_zealfs_seek_loop:
     or l
     jr z, _zos_zealfs_seek_loop_end
     call zos_zealfs_get_fat_entry
-    ld a, d
-    or e
+    jr c, _zos_zealfs_seek_read_error
     jr z, _zos_zealfs_seek_corrupted
     ; Pop from the stack without altering registers
     inc sp
@@ -1990,6 +2011,7 @@ _zos_zealfs_seek_loop_end:
     ret
 _zos_zealfs_seek_not_file_error:
     ld a, ERR_NOT_A_FILE
+_zos_zealfs_seek_error_pop:
     pop hl
     ret
 _zos_zealfs_seek_corrupted:
@@ -2023,34 +2045,23 @@ zos_zealfs_new_page:
     ; Prepare the parameter for the driver's READ
     ld hl, RAM_BUFFER
     ld (DRIVER_DE_PARAM), hl
-    ; Retrieve the size of the bitmap in HL
-    ld hl, (RAM_FS_HEADER + zealfs_bitmap_size_t - zealfs_bitmap_size_t)
-    ld d, h
-    ld e, l
-    ; Store the total size of the bitmap in HL and the
-    ; minimum between the bitmap size and RAM_BUFFER_SIZE
-    ; in BC.
-    ; Calculate the minimum between HL and RAM_BUFFER_SIZE
-    ld bc, RAM_BUFFER_SIZE
-    sbc hl, bc
-    jr nc, _zos_zealfs_new_page_bc_ready
-    ; The minimum was HL
-    ld b, d
-    ld c, e
-_zos_zealfs_new_page_bc_ready:
-    ; The minimum is in BC, restore HL
-    ex de, hl
-    ; Store the offset to read on top of the stack
-    ld de, zealfs_pages_bitmap
-    push de
-    ; Store the remaining bytes to read on the stack
-    push hl
-    ; Read BC bytes from the bitmap, the offset is the bitmap start
-    push bc
-    ; Set the initial bitmap address in HL, and DE to 0 since bitmap will
-    ; always be in the first 64KB, DE will always be 0
-    ex de, hl
+    ; Store the size of the bitmap, which is the remaining size to read, in DE
+    ld de, (RAM_FS_HEADER + zealfs_bitmap_size_t - zealfs_bitmap_size_t)
+    ; Offset to read, the bitmap is always in the first 64KB
+    ld hl, zealfs_pages_bitmap
 _zos_zealfs_new_page_loop:
+    ; Organize the stack as follows:
+    ; - Offset
+    ; - Remaining
+    ; - Size, minimum between the remaining size and RAM_BUFFER_SIZE. The last chunk can be
+    ;   smaller than the buffer, the bytes following the bitmap must not be checked
+    push hl
+    push de
+    ex de, hl
+    ld bc, RAM_BUFFER_SIZE
+    call _zos_zealfs_browse_min
+    ex de, hl
+    push bc
     ld de, 0
     call RAM_EXE_READ
     ; Check for any error
@@ -2074,14 +2085,7 @@ _zos_zealfs_new_page_loop:
     jr z, _zos_zealfs_new_page_no_memory
     ; Calculate the next offset
     add hl, bc
-    ; Organize the stack as before:
-    ; - Offset
-    ; - Remaining
-    ; - Size
-    push hl
-    push de
-    push bc
-    jp _zos_zealfs_new_page_loop
+    jr _zos_zealfs_new_page_loop
 _zos_zealfs_new_page_found:
     ; B - Bit index of the free page in the byte
     ; E - Byte index in the bitmap chunk
@@ -2132,13 +2136,13 @@ _zos_zealfs_new_page_found:
     pop de
     push de
     call zos_zealfs_clear_fat_entry
+    or a
+    jr nz, _zos_zealfs_new_page_write_error
     ; Decrement the number of free pages count in the header
     ld bc, -1
     call _zos_zealfs_add_free_pages_count
-    ; Get the allocated page back
+    ; Get the allocated page back, return the status of the last write
     pop de
-    ; Success
-    xor a
     ret
 _zos_zealfs_new_page_read_error:
     pop hl
@@ -2322,7 +2326,7 @@ _zos_zealfs_new_entry_full:
     call zos_zealfs_new_page
     ; Allocated page is in register pair DE
     or a
-    jr nz, _zos_zealfs_new_entry_full_error
+    jr nz, _zos_zealfs_pop_all_ret
     ; Save the newly allocated page
     push de
     ; Link the new page to the last page of the current directory, by calling zos_zealfs_set_fat_entry
@@ -2333,6 +2337,8 @@ _zos_zealfs_new_entry_full:
     ; DRIVER_DE_PARAM will be set by the routine
     call zos_zealfs_set_fat_entry
     pop de
+    or a
+    jr nz, _zos_zealfs_pop_all_ret
     ; New page is in DE, calculate the physical address and store the result in RAM_FREE_ENTRY
     call _zos_zealfs_phys_from_page
     ; Physical address in DEHL
@@ -2349,8 +2355,6 @@ _zos_zealfs_new_entry_full:
     jr z, _zos_zealfs_new_entry_resume
     ; Return the error else
     ret
-_zos_zealfs_new_entry_full_error:
-    ld a, ERR_CANNOT_REGISTER_MORE
 _zos_zealfs_pop_all_ret:
     pop bc
     pop hl
@@ -2442,6 +2446,8 @@ zos_zealfs_prepare_driver_write_safe:
     ; Populate the FS header by reading the first bytes
     ; Parameters:
     ;   RAM_EXE_READ - Should be ready to read from the driver
+    ; Returns:
+    ;   A - ERR_SUCCESS on success, error code else
     ; Alters:
     ;   A, BC, DE, HL
 zos_zealfs_prepare_header:
