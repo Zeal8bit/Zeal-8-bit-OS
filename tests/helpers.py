@@ -182,7 +182,7 @@ class ZealEmulator:
             )
         emulator = os.environ.get("ZOS_EMULATOR", "").strip()
         if not emulator:
-            pytest.skip("set ZOS_EMULATOR to run examples (e.g. ZOS_EMULATOR=zeal-native)")
+            pytest.skip("set ZOS_EMULATOR to run examples (e.g. ZOS_EMULATOR=zeal-headless)")
         rom = os.environ.get("ZOS_IMG", "").strip()
         if not rom:
             pytest.skip("set ZOS_IMG to the OS image path (used with --rom)")

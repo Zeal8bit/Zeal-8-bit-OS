@@ -13,7 +13,7 @@ Every example has its own test file, `pytest_<example>.py`, located directly ins
   The toolchains are not needed on the host when running the suite through `zde` (the Zeal Dev Environment), which ships all the required build setup: the toolchains above plus `cmake`.
 - `ZOS_PATH` pointing to the repository root (defaults to the repo layout when run from a checkout)
 - To run the example programs, you need the following environment variables:
-  - `ZOS_EMULATOR` pointing to the Zeal Native Emulator, compiled with debugger mode enabled
+  - `ZOS_EMULATOR` pointing to the `zeal-headless` executable from the Zeal Native Emulator release
   - `ZOS_IMG` pointing to the Zeal 8-bit OS ROM image to use
 
 ## Running with `zde`
