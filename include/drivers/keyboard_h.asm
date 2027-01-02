@@ -21,10 +21,11 @@
 
     ; kb_mode_t: Modes supported by input/keyboard driver
     DEFGROUP {
-        ; In raw mode, all the characters that are pressed or released are sent to the user
-        ; program when a read occurs.
-        ; This means that no treatment is performed by the driver whatsoever. For example,
-        ; if (Left) Shift and A are pressed, the bytes sent to the user program will be:
+        ; A one-byte RAW read returns presses only and discards releases.
+        ; With a larger buffer, each press takes one byte and each release takes
+        ; two bytes (KB_RELEASED followed by the key). If only one byte remains,
+        ; the driver saves the entire release for the next RAW read.
+        ; For example, pressing Left Shift then A produces these bytes:
         ;    0x93          0x61
         ; Left shift   Ascii lower A
         ; The non-special characters must be sent in lowercase mode.
@@ -57,14 +58,11 @@
 
     ; kb_block_t: Blocking/non-blocking modes, can be ORed with the mode above
     DEFGROUP {
-        ; In blocking mode, the `read` syscall will not return until a newline character ('\n')
-        ; is encountered.
+        ; A blocking RAW read waits for a reportable event (a press for one-byte reads).
+        ; Cooked and half-cooked reads wait for a newline.
         KB_READ_BLOCK = 0 << 2,
 
-        ; In non-blocking mode, the syscall `read` can return 0 if there is no pending keys that were
-        ; typed by the user. Please note that the driver must NOT return KB_RELEASED without a key following it.
-        ; In other words, if the buffer[i] has been filled with a KB_RELEASED, buffer[i+1] must be valid
-        ; and contain the key that was released.
+        ; A non-blocking read can return zero bytes if no event can be reported.
         KB_READ_NON_BLOCK = 1 << 2
     }
 

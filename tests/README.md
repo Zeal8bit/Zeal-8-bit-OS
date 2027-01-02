@@ -57,3 +57,13 @@ pytest -k "mouse"
 # Only the build steps, for every example
 pytest -k "build"
 ```
+
+## RAW keyboard regression tests
+
+With `zeal-headless` on PATH and a Zeal 8-bit ROM built for a US PS/2 keyboard,
+run the syscall tests directly from the repository root. They use an isolated
+emulator and do not require a host cross-assembler.
+
+```bash
+ZOS_IMG=build/os_with_romdisk.img python3 tests/test_raw_keyboard.py -v
+```

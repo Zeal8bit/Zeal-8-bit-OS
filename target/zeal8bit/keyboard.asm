@@ -86,6 +86,13 @@ keyboard_ioctl:
         inc hl
         xor a
         ld (hl), a
+        ; Leaving RAW discards any deferred release. Changing only the
+        ; blocking flag keeps it for the next read.
+        ld a, e
+        and KB_MODE_MASK
+        ret z
+        xor a
+        ld (kb_pending_release), a
         ret
 _keyboard_invalid_parameter:
         ld a, ERR_INVALID_PARAMETER
@@ -508,56 +515,59 @@ _keyboard_extended_down_arrow:
         jp _keyboard_read_ignore
 
 
-        ; Read from the keyboard FIFO directly and return the numbers of bytes
-        ; written.
+        ; Return whole RAW events. One-byte requests receive presses only.
         ; Parameters:
         ;       DE - Destination buffer.
         ;       BC - Size to read in bytes. Guaranteed to be equal to or smaller than 16KB.
         ;            Bigger than 0.
         ; Returns:
         ;       A  - ERR_SUCCESS if success, error code else
-        ;       BC - Number of bytes read, can be 0 is non-blocking mode
+        ;       BC - Number of bytes read, possibly 0 in non-blocking mode
         ; Alters:
         ;       This function can alter any register.
 keyboard_read_raw:
-        ; To speed up the loop, if B is not 0, set C to 0xff. The keyboard FIFO
-        ; is not that big.
+        ; C is remaining capacity (capped at 255), B counts bytes written.
         ld a, b
         or a
-        jr z, _keyboard_read_raw_loop
+        jr z, @capacity_ready
         ld c, 0xff
-        ; Remaining buffer size is C, written bytes is B
+        ld b, 0
+@capacity_ready:
+        ; A release deferred by the previous read precedes any FIFO input.
+        ld hl, kb_pending_release
+        ld a, (hl)
+        ld (hl), 0
+        or a
+        jr nz, _keyboard_read_raw_release
 _keyboard_read_raw_loop:
         push bc
         ; Set A to 1 for raw mode
         ld a, 1
         call keyboard_next_key
-        ; If A is 0, there is no more characters (non-blocking mode), we have to return
+        ; A non-blocking read can run out of events.
         or a
         jr z, _keyboard_read_raw_no_more_keys
-        ex de, hl
-        ; Check if it's a release event, if so, we have to add one more character
-        ; in the user buffer.
-        dec b
-        ; Restore original infos
+        bit KB_EVT_RELEASED_BIT, b
         pop bc
-        jr nz, _keyboard_read_raw_pressed
+        jr z, _keyboard_read_raw_key
+_keyboard_read_raw_release:
+        ; Reserve space for both bytes before writing the marker.
+        dec c
+        jr z, _keyboard_read_raw_no_room
+        ex de, hl
         ld (hl), KB_RELEASED
         inc hl
-        inc b   ; Increment the number of bytes received
-        dec c   ; Decrement the remaining buffer size
-        jr z, _keyboard_read_raw_loop_end
-_keyboard_read_raw_pressed:
-        ld (hl), a
-        inc b   ; Increment the number of bytes received
-        inc hl
-        ; Put back the user buffer in DE as it won't be altered by keyboard_next_key
         ex de, hl
+        inc b
+_keyboard_read_raw_key:
+        ld (de), a
+        inc de
+        inc b
+        dec c
+        jr z, _keyboard_read_raw_loop_end
         ; Check if we still have some bytes in the keyboard FIFO
         ld a, (kb_fifo_size)
         or a
-        jr z, _keyboard_read_raw_loop_end
-        dec c   ; Decrement the remaining buffer size
         jr nz, _keyboard_read_raw_loop
 _keyboard_read_raw_loop_end:
         ; End of the loop, either because the FIFO is now empty or because the user
@@ -569,6 +579,18 @@ _keyboard_read_raw_loop_end:
         ret
 _keyboard_read_raw_no_more_keys:
         pop bc
+        jr _keyboard_read_raw_loop_end
+_keyboard_read_raw_no_room:
+        ; With no bytes written this is a one-byte request. Ignore releases
+        ; and keep polling for a press, respecting the blocking mode.
+        inc c
+        ld h, a
+        ld a, b
+        or a
+        jr z, _keyboard_read_raw_loop
+        ; A larger read has just one byte left. Save the decoded key.
+        ld a, h
+        ld (kb_pending_release), a
         jr _keyboard_read_raw_loop_end
 
 
@@ -699,6 +721,7 @@ _keyboard_dequeue_notempty:
 kb_fifo_wr: DEFS 2
 kb_fifo_rd: DEFS 2
 kb_fifo_size: DEFS 1
+kb_pending_release: DEFS 1  ; Decoded RAW release key, zero if none
 
         ; Make sure these two always follow eachother
 kb_mode:  DEFS 1    ; Lo
